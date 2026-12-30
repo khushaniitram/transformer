@@ -2,6 +2,9 @@ import tkinter as tk
 from tkinter import ttk, font as tkfont
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
+from matplotlib.colors import to_rgb, to_rgba
+from design_calculations import TransformerDesignView
+from copilot_panel import CopilotPanel
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 import math
@@ -87,10 +90,9 @@ class TransformerApp(tk.Tk):
         "Core",
         "LV Winding",
         "HV Winding",
+        "LV + HV Coils",
         "Tank",
         "Bushings",
-        "Radiators",
-        "Flux Path",
     ]
 
     def __init__(self):
@@ -186,6 +188,14 @@ class TransformerApp(tk.Tk):
             self.theme_btn.config(text="🌙  Dark Mode")
 
         self._build_styles()
+        if hasattr(self, "design_view"):
+            self.design_view.refresh_theme(self.theme)
+        if hasattr(self, "copilot_panel"):
+            self.copilot_panel.refresh_theme(self.theme)
+        if hasattr(self, "copilot_tab"):
+            self.copilot_tab.configure(bg=self.theme["ACCENT"], activebackground=self.theme["ACCENT_DARK"])
+        if hasattr(self, "copilot_header_btn"):
+            self.copilot_header_btn.configure(bg=self.theme["ACCENT"], activebackground=self.theme["ACCENT_DARK"])
         self._update_widget_colors(self)
         self.configure(bg=self.theme["BG"])
         self._on_calculate()
@@ -268,13 +278,53 @@ class TransformerApp(tk.Tk):
                                    command=self._toggle_theme)
         self.theme_btn.pack(side="right", padx=20, pady=12)
 
+        # Copilot Toggle Button in header
+        self.copilot_header_btn = tk.Button(
+            hdr, text="🤖 Copilot ▶",
+            bg=self.theme["ACCENT"], fg="white",
+            font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=12, pady=6,
+            cursor="hand2",
+            activebackground=self.theme["ACCENT_DARK"],
+            activeforeground="white",
+            command=self._toggle_copilot
+        )
+        self.copilot_header_btn.pack(side="right", padx=(0, 4), pady=12)
+
+    def _toggle_copilot(self):
+        if hasattr(self, "copilot_panel"):
+            self.copilot_panel.toggle_panel()
+            # Update header button arrow direction
+            if hasattr(self, "copilot_header_btn"):
+                if self.copilot_panel.is_open:
+                    self.copilot_header_btn.configure(text="🤖 Copilot ▶")
+                else:
+                    self.copilot_header_btn.configure(text="🤖 Copilot ◀")
+
     # ── Body ──────────────────────────────────────────────────────────────────
     def _build_body(self):
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
 
         self._build_left_panel(body)
+        self._build_copilot_panel(body)
         self._build_right_panel(body)
+
+    def _build_copilot_panel(self, parent):
+        # Outward-pointing arrow tab shown ONLY when copilot is closed (not packed initially)
+        self.copilot_tab = tk.Button(
+            parent, text="◀",
+            bg=self.theme["ACCENT"], fg="white",
+            font=("Segoe UI", 11, "bold"),
+            relief="flat", bd=0, padx=6, pady=12,
+            cursor="hand2",
+            activebackground=self.theme["ACCENT_DARK"],
+            activeforeground="white",
+            command=self._toggle_copilot
+        )
+        # copilot_tab is NOT packed here — it only appears when the panel is closed
+        self.copilot_panel = CopilotPanel(parent, self, self.theme)
+        self.copilot_panel.pack(side="right", fill="y", padx=(1, 0))
 
     # ── Left panel ────────────────────────────────────────────────────────────
     def _build_left_panel(self, parent):
@@ -297,12 +347,17 @@ class TransformerApp(tk.Tk):
         win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
 
         def _on_configure(e):
+            canvas.itemconfig(win_id, height=max(canvas.winfo_height(), inner.winfo_reqheight()))
             canvas.configure(scrollregion=canvas.bbox("all"))
             canvas.itemconfig(win_id, width=canvas.winfo_width())
 
         inner.bind("<Configure>", _on_configure)
-        canvas.bind("<Configure>", lambda e: canvas.itemconfig(
-            win_id, width=canvas.winfo_width()))
+        def _resize_inner(e):
+            canvas.itemconfig(win_id, width=e.width,
+                              height=max(e.height, inner.winfo_reqheight()))
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        canvas.bind("<Configure>", _resize_inner)
 
         def _wheel(e):
             canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
@@ -385,6 +440,29 @@ class TransformerApp(tk.Tk):
             ("HV Inter-Coil Gap", "mm", "gap_hv_coils", "7.0"),
             ("HV Tap Coil Gap",   "mm", "gap_hv_tap",   "10.0"),
             ("Phase-Phase Gap",   "mm", "gap_phases",   "13.0"),
+        ])
+
+        self._add_fields_group(parent, "LOSS, COOLING & TANK INPUTS", [
+            ("Aluminium Resistivity @ 75°C", "ohm-cm", "resistivity", "0.0345"),
+            ("Core Loss Curve Point 1", "T", "core_loss_b1", "1.6"),
+            ("Core Loss Value 1", "W/kg", "core_loss_16", "1.0"),
+            ("Core Loss Curve Point 2", "T", "core_loss_b2", "1.8"),
+            ("Core Loss Value 2", "W/kg", "core_loss_18", "1.9"),
+            ("Magnetising Curve Point 1", "T", "mag_va_b1", "1.6"),
+            ("Magnetising VA/kg Value 1", "VA/kg", "mag_va_16", "1.6"),
+            ("Magnetising Curve Point 2", "T", "mag_va_b2", "1.8"),
+            ("Magnetising VA/kg Value 2", "VA/kg", "mag_va_18", "7.0"),
+            ("Core Loss Handling Allowance", "%", "core_loss_extra_pct", "25"),
+            ("Magnetising Current Handling Allowance", "%", "handling_extra_pct", "200"),
+            ("Stray Loss per kVA", "W/kVA", "stray_w_per_kva", "1.0"),
+            ("Tank End Clearance", "mm", "tank_end_clearance", "25"),
+            ("Tank Side Clearance", "mm", "tank_side_clearance", "40"),
+            ("Tank Bottom Clearance", "mm", "tank_bottom_clearance", "40"),
+            ("Bottom Yoke Insulation", "mm", "bottom_yoke_insulation", "5"),
+            ("Tap Switch Base Gap", "mm", "switch_base_gap", "20"),
+            ("Tap Switch Height", "mm", "switch_height", "90"),
+            ("Tank Cover Clearance", "mm", "tank_cover_clearance", "40"),
+            ("Tank Heat Dissipation", "W/m²", "tank_dissipation", "500"),
         ])
 
         # ── Configuration ─────────────────────────────────────────────────────
@@ -504,6 +582,7 @@ class TransformerApp(tk.Tk):
     # ── Right panel ───────────────────────────────────────────────────────────
     def _build_right_panel(self, parent):
         container = tk.Frame(parent, bg=self.theme["BG"])
+        self.main_container = container
         container.pack(side="right", fill="both", expand=True)
 
         canvas = tk.Canvas(container, bg=self.theme["BG"], highlightthickness=0, bd=0)
@@ -515,15 +594,25 @@ class TransformerApp(tk.Tk):
         inner = tk.Frame(canvas, bg=self.theme["BG"])
         win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
 
+        self._right_canvas = canvas
+        self._right_scrollbar = sb
+        self._right_inner = inner
+        self._right_window_id = win_id
+
         def _on_configure(e):
-            canvas.configure(scrollregion=canvas.bbox("all"))
-            canvas.itemconfig(win_id, width=canvas.winfo_width())
+            if getattr(self, "_3d_fullscreen", False):
+                height = canvas.winfo_height()
+            else:
+                height = max(canvas.winfo_height(), inner.winfo_reqheight())
+            canvas.itemconfig(win_id, width=canvas.winfo_width(), height=height)
+            canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), height))
 
         inner.bind("<Configure>", _on_configure)
-        canvas.bind("<Configure>", lambda e: canvas.itemconfig(
-            win_id, width=canvas.winfo_width()))
+        canvas.bind("<Configure>", _on_configure)
 
         def _wheel(e):
+            if getattr(self, "_3d_fullscreen", False):
+                return "break"
             canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
 
         container.bind("<Enter>", lambda _: canvas.bind_all("<MouseWheel>", _wheel))
@@ -535,6 +624,7 @@ class TransformerApp(tk.Tk):
 
         self.notebook = ttk.Notebook(notebook_frame)
         self.notebook.pack(fill="both", expand=True)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_results_tab_changed)
 
         # Tab 1: Cross-Section Visualizer
         self.tab_vis = ttk.Frame(self.notebook)
@@ -612,22 +702,20 @@ class TransformerApp(tk.Tk):
         model_controls = tk.Frame(self.tab_3d, bg=self.theme["BG"])
         model_controls.pack(fill="x", padx=12, pady=(10, 4))
 
-        tk.Label(model_controls, text="Model part:", bg=self.theme["BG"],
+        tk.Label(model_controls, text="Part view:", bg=self.theme["BG"],
                  fg=self.theme["MUTED"], font=("Segoe UI", 9)).pack(side="left")
         self.model_part_var = tk.StringVar(value=self._model_focus)
         self.model_part_cb = ttk.Combobox(
-            model_controls,
-            textvariable=self.model_part_var,
-            values=self.MODEL_PART_OPTIONS,
-            state="readonly",
-            width=16,
+            model_controls, textvariable=self.model_part_var,
+            values=self.MODEL_PART_OPTIONS, state="readonly", width=16,
         )
-        self.model_part_cb.pack(side="left", padx=(6, 10))
+        self.model_part_cb.pack(side="left", padx=(6, 8))
         self.model_part_cb.bind("<<ComboboxSelected>>", self._on_model_part_selected)
 
         tk.Button(model_controls, text="Show All", command=lambda: self._set_model_focus("Full Model"),
                   bg=self.theme["PANEL_BG"], fg=self.theme["TEXT"], relief="flat",
-                  padx=10, pady=4, cursor="hand2").pack(side="left", padx=(0, 5))
+                  padx=9, pady=4, cursor="hand2").pack(side="left", padx=(0, 5))
+
         tk.Button(model_controls, text="Zoom +", command=lambda: self._zoom_model(1.22),
                   bg=self.theme["PANEL_BG"], fg=self.theme["TEXT"], relief="flat",
                   padx=10, pady=4, cursor="hand2").pack(side="left", padx=(0, 5))
@@ -638,9 +726,20 @@ class TransformerApp(tk.Tk):
                   bg=self.theme["PANEL_BG"], fg=self.theme["TEXT"], relief="flat",
                   padx=10, pady=4, cursor="hand2").pack(side="left")
 
+        self.label_3d_title = tk.Label(
+            self.tab_3d, text="Full Transformer Model", bg=self.theme["BG"],
+            fg=self.theme["TEXT"], font=("Segoe UI", 12, "bold"), anchor="w",
+        )
+        self.label_3d_title.pack(fill="x", padx=12, pady=(4, 0))
+        self.label_3d_specs = tk.Label(
+            self.tab_3d, text="", bg=self.theme["BG"], fg=self.theme["MUTED"],
+            font=("Segoe UI", 9), anchor="w",
+        )
+        self.label_3d_specs.pack(fill="x", padx=12)
+
         self.label_3d_info = tk.Label(
             self.tab_3d,
-            text="3D model updates when input values change.",
+            text="Drag to rotate. Scroll over the model to zoom.",
             bg=self.theme["BG"],
             fg=self.theme["MUTED"],
             font=("Segoe UI", 9),
@@ -655,8 +754,13 @@ class TransformerApp(tk.Tk):
 
         self.canvas_3d = FigureCanvasTkAgg(self.fig_3d, master=self.tab_3d)
         self.canvas_3d.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=10)
-        self.canvas_3d.mpl_connect("pick_event", self._on_model_pick)
         self.canvas_3d.mpl_connect("scroll_event", self._on_model_scroll)
+
+        # Input-driven design drawings and performance calculations.
+        self.tab_design = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_design, text="Transformer Design")
+        self.design_view = TransformerDesignView(self.tab_design, self.theme)
+        self.design_view.pack(fill="both", expand=True)
 
         # ── Results frame ────────────────────────────────────────────────────
         self.results_outer = tk.Frame(inner, bg=self.theme["BG"])
@@ -665,6 +769,48 @@ class TransformerApp(tk.Tk):
         self._section_right(self.results_outer, "DESIGN OUTPUT SUMMARY")
         self.results_grid = tk.Frame(self.results_outer, bg=self.theme["BG"])
         self.results_grid.pack(fill="x")
+
+    def _on_results_tab_changed(self, _event=None):
+        """Give the 3D view the full right-panel height while it is active."""
+        if not hasattr(self, "notebook") or not hasattr(self, "results_outer"):
+            return
+        if self.notebook.select() in (str(self.tab_3d), str(self.tab_design)):
+            self._3d_fullscreen = True
+            self.results_outer.pack_forget()
+            self._right_scrollbar.pack_forget()
+            if self.notebook.select() == str(self.tab_3d):
+                self._model_zoom = 1.0
+                self.model_part_var.set(self._model_focus)
+                self.after_idle(self._fit_3d_panel)
+                if self._last_3d_design is not None:
+                    self._draw_transformer_3d(self._last_3d_design)
+            else:
+                self.after_idle(self._fit_3d_panel)
+        else:
+            self._3d_fullscreen = False
+            if not self._right_scrollbar.winfo_manager():
+                self._right_scrollbar.pack(side="right", fill="y")
+            if not self.results_outer.winfo_manager():
+                self.results_outer.pack(fill="x", padx=20, pady=(0, 16))
+            self._on_right_content_resize()
+
+    def _fit_3d_panel(self):
+        if not getattr(self, "_3d_fullscreen", False):
+            return
+        width = self._right_canvas.winfo_width()
+        height = self._right_canvas.winfo_height()
+        self._right_canvas.itemconfig(self._right_window_id, width=width, height=height)
+        self._right_canvas.configure(scrollregion=(0, 0, width, height))
+        self._right_canvas.yview_moveto(0)
+        if self.notebook.select() == str(self.tab_3d) and self._last_3d_design is not None:
+            self._draw_transformer_3d(self._last_3d_design)
+
+    def _on_right_content_resize(self, _event=None):
+        if not hasattr(self, "_right_canvas"):
+            return
+        height = max(self._right_canvas.winfo_height(), self._right_inner.winfo_reqheight())
+        self._right_canvas.itemconfig(self._right_window_id, width=self._right_canvas.winfo_width(), height=height)
+        self._right_canvas.configure(scrollregion=(0, 0, self._right_canvas.winfo_width(), height))
 
     def _section_right(self, parent, text):
         f = tk.Frame(parent, bg=self.theme["BG"])
@@ -704,7 +850,12 @@ class TransformerApp(tk.Tk):
         return artist
 
     def _show_model_part(self, part):
-        return getattr(self, "_model_focus", "Full Model") in ("Full Model", part)
+        focus = getattr(self, "_model_focus", "Full Model")
+        if focus == "Full Model":
+            return True
+        if focus == "LV + HV Coils":
+            return part in ("LV Winding", "HV Winding")
+        return focus == part
 
     def _model_bounds_with_zoom(self, ax, bounds):
         xmin, xmax, ymin, ymax, zmin, zmax = bounds
@@ -716,6 +867,7 @@ class TransformerApp(tk.Tk):
         ax.set_xlim(cx - hx, cx + hx)
         ax.set_ylim(cy - hy, cy + hy)
         ax.set_zlim(cz - hz, cz + hz)
+        ax.set_box_aspect((2 * hx, 2 * hy, 2 * hz))
 
     def _box3d(self, ax, center, size, facecolor, edgecolor=None, alpha=1.0, linewidth=0.7, part=None):
         cx, cy, cz = center
@@ -731,41 +883,100 @@ class TransformerApp(tk.Tk):
             (0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4),
             (2, 3, 7, 6), (1, 2, 6, 5), (0, 3, 7, 4),
         )]
-        collection = Poly3DCollection(
-            faces,
-            facecolors=facecolor,
-            edgecolors=edgecolor or self.theme["BORDER"],
-            linewidths=linewidth,
-            alpha=alpha,
-        )
-        ax.add_collection3d(collection)
-        return self._tag_model_artist(collection, part)
+        base_rgb = to_rgb(facecolor)
+        face_shades = (0.68, 1.18, 0.88, 0.78, 0.72, 0.94)
+        shaded_faces = [(*[min(1.0, channel * shade) for channel in base_rgb], alpha)
+                        for shade in face_shades]
+        self._queue_model_faces(faces, shaded_faces,
+                                edgecolor or self.theme["BORDER"], linewidth)
 
-    def _cylinder3d(self, ax, center, radius_x, radius_y, height, color, alpha=1.0, segments=56, part=None):
+    def _queue_model_faces(self, faces, colors, edgecolor=None, linewidth=0.0):
+        """Collect polygons for one depth-sorted scene mesh."""
+        if not hasattr(self, "_model_faces"):
+            self._model_faces = []
+            self._model_facecolors = []
+            self._model_edgecolors = []
+            self._model_linewidths = []
+        if len(colors) == 4 and isinstance(colors[0], (int, float)):
+            colors = [colors] * len(faces)
+        self._model_faces.extend(faces)
+        self._model_facecolors.extend(colors)
+        self._model_edgecolors.extend([edgecolor or "none"] * len(faces))
+        self._model_linewidths.extend([linewidth] * len(faces))
+
+    def _cylinder3d(self, ax, center, radius_x, radius_y, height, color, alpha=1.0, segments=24, part=None):
         cx, cy, cz = center
         theta = np.linspace(0, 2 * np.pi, segments)
-        z = np.linspace(cz - height / 2.0, cz + height / 2.0, 2)
-        theta_grid, z_grid = np.meshgrid(theta, z)
-        x_grid = cx + radius_x * np.cos(theta_grid)
-        y_grid = cy + radius_y * np.sin(theta_grid)
-        surface = ax.plot_surface(x_grid, y_grid, z_grid, color=color, alpha=alpha, linewidth=0, shade=True)
-        return self._tag_model_artist(surface, part)
+        z0, z1 = cz - height / 2.0, cz + height / 2.0
+        faces = []
+        for index in range(segments - 1):
+            a, b = theta[index], theta[index + 1]
+            faces.append([(cx + radius_x * math.cos(a), cy + radius_y * math.sin(a), z0),
+                          (cx + radius_x * math.cos(b), cy + radius_y * math.sin(b), z0),
+                          (cx + radius_x * math.cos(b), cy + radius_y * math.sin(b), z1),
+                          (cx + radius_x * math.cos(a), cy + radius_y * math.sin(a), z1)])
+        faces.append([(cx + radius_x * math.cos(t), cy + radius_y * math.sin(t), z1) for t in theta])
+        faces.append([(cx + radius_x * math.cos(t), cy + radius_y * math.sin(t), z0) for t in theta[::-1]])
+        self._queue_model_faces(faces, to_rgba(color, alpha), edgecolor="none")
+
+    def _cylinder3d_x(self, ax, center, length, radius_y, radius_z, color,
+                      alpha=1.0, segments=24, part=None):
+        """A capped looking horizontal cylinder whose long axis follows X."""
+        cx, cy, cz = center
+        theta = np.linspace(0, 2 * np.pi, segments)
+        x0, x1 = cx - length / 2.0, cx + length / 2.0
+        ring0 = [(x0, cy + radius_y * math.cos(t), cz + radius_z * math.sin(t)) for t in theta]
+        ring1 = [(x1, cy + radius_y * math.cos(t), cz + radius_z * math.sin(t)) for t in theta]
+        faces = [[ring0[i], ring0[i + 1], ring1[i + 1], ring1[i]] for i in range(segments - 1)]
+        faces.extend([ring0[::-1], ring1])
+        self._queue_model_faces(faces, to_rgba(color, alpha), edgecolor="none")
+
+    def _cylinder3d_y(self, ax, center, length, radius_x, radius_z, color,
+                      alpha=1.0, segments=18, part=None):
+        """A horizontal cylinder whose long axis follows Y, useful for wheels."""
+        cx, cy, cz = center
+        theta = np.linspace(0, 2 * np.pi, segments)
+        y0, y1 = cy - length / 2.0, cy + length / 2.0
+        ring0 = [(cx + radius_x * math.cos(t), y0, cz + radius_z * math.sin(t)) for t in theta]
+        ring1 = [(cx + radius_x * math.cos(t), y1, cz + radius_z * math.sin(t)) for t in theta]
+        faces = [[ring0[i], ring0[i + 1], ring1[i + 1], ring1[i]] for i in range(segments - 1)]
+        faces.extend([ring0, ring1[::-1]])
+        self._queue_model_faces(faces, to_rgba(color, alpha), edgecolor="none")
 
     def _winding3d(self, ax, center, radius_x, radius_y, height, visual_turns, color, highlight, part):
         cx, cy, cz = center
-        self._cylinder3d(ax, center, radius_x, radius_y, height, color, alpha=0.11, segments=64, part=part)
-        n = max(260, int(visual_turns * 30))
-        theta = np.linspace(0, 2 * np.pi * visual_turns, n)
-        z = np.linspace(cz - height / 2.0, cz + height / 2.0, n)
-        for offset, line_color, line_width, alpha in (
-            (0.000, color, 1.18, 0.98),
-            (0.035, highlight, 0.66, 0.88),
-            (-0.030, "#7c2d12", 0.55, 0.58),
-        ):
-            x = cx + (radius_x + offset) * np.cos(theta)
-            y = cy + (radius_y + offset * 0.72) * np.sin(theta)
-            line, = ax.plot(x, y, z, color=line_color, linewidth=line_width, alpha=alpha)
-            self._tag_model_artist(line, part)
+        self._cylinder3d(ax, center, radius_x, radius_y, height, color,
+                         alpha=0.10, segments=24, part=part)
+        turns = max(10, min(int(visual_turns), 16))
+        points = max(180, turns * 14)
+        theta = np.linspace(0, 2 * np.pi * turns, points)
+        z = np.linspace(cz - height / 2.0, cz + height / 2.0, points)
+        x = cx + radius_x * np.cos(theta)
+        y = cy + radius_y * np.sin(theta)
+        line, = ax.plot(x, y, z, color=color, linewidth=1.0, alpha=0.98, solid_capstyle="round")
+
+    def _ring3d(self, ax, center, outer_x, outer_y, inner_x, inner_y, thickness, color, part=None):
+        """Create one closed elliptical conductor turn as depth-sorted polygons."""
+        cx, cy, cz = center
+        segments = 10
+        angles = np.linspace(0, 2 * np.pi, segments + 1)
+        z0, z1 = cz - thickness / 2.0, cz + thickness / 2.0
+        faces = []
+        for index in range(segments):
+            a, b = angles[index], angles[index + 1]
+            outer_a = (cx + outer_x * math.cos(a), cy + outer_y * math.sin(a))
+            outer_b = (cx + outer_x * math.cos(b), cy + outer_y * math.sin(b))
+            inner_a = (cx + inner_x * math.cos(a), cy + inner_y * math.sin(a))
+            inner_b = (cx + inner_x * math.cos(b), cy + inner_y * math.sin(b))
+            faces.append([(outer_a[0], outer_a[1], z1), (outer_b[0], outer_b[1], z1),
+                          (inner_b[0], inner_b[1], z1), (inner_a[0], inner_a[1], z1)])
+            faces.append([(outer_a[0], outer_a[1], z0), (inner_a[0], inner_a[1], z0),
+                          (inner_b[0], inner_b[1], z0), (outer_b[0], outer_b[1], z0)])
+            faces.append([(outer_a[0], outer_a[1], z0), (outer_b[0], outer_b[1], z0),
+                          (outer_b[0], outer_b[1], z1), (outer_a[0], outer_a[1], z1)])
+            faces.append([(inner_a[0], inner_a[1], z0), (inner_a[0], inner_a[1], z1),
+                          (inner_b[0], inner_b[1], z1), (inner_b[0], inner_b[1], z0)])
+        self._queue_model_faces(faces, to_rgba(color, 1.0), edgecolor="#5b4031", linewidth=0.10)
 
     def _draw_flux3d(self, ax, phase_positions, y_front, top_z, bottom_z, strength):
         alpha = 0.20 + 0.34 * strength
@@ -800,23 +1011,28 @@ class TransformerApp(tk.Tk):
         self._set_model_focus("Full Model")
 
     def _zoom_model(self, factor):
-        self._model_zoom = self._clamp(getattr(self, "_model_zoom", 1.0) * factor, 0.55, 4.5)
-        if self._last_3d_design is not None:
-            self._draw_transformer_3d(self._last_3d_design)
+        old_zoom = getattr(self, "_model_zoom", 1.0)
+        new_zoom = self._clamp(old_zoom * factor, 0.55, 4.5)
+        actual_factor = new_zoom / old_zoom
+        self._model_zoom = new_zoom
+        if actual_factor == 1.0 or not hasattr(self, "ax_3d"):
+            return
+        ax = self.ax_3d
+        for get_limits, set_limits in (
+            (ax.get_xlim3d, ax.set_xlim3d),
+            (ax.get_ylim3d, ax.set_ylim3d),
+            (ax.get_zlim3d, ax.set_zlim3d),
+        ):
+            low, high = get_limits()
+            center = (low + high) / 2.0
+            half_range = (high - low) / (2.0 * actual_factor)
+            set_limits(center - half_range, center + half_range)
+        self.canvas_3d.draw_idle()
 
     def _on_model_scroll(self, event):
         if event.inaxes is not getattr(self, "ax_3d", None):
             return
         self._zoom_model(1.15 if event.button == "up" else 1 / 1.15)
-
-    def _on_model_pick(self, event):
-        part = None
-        try:
-            part = event.artist.get_gid()
-        except Exception:
-            return
-        if part in self.MODEL_PART_OPTIONS and part != "Full Model":
-            self._set_model_focus(part)
 
     def _draw_transformer_3d(self, design):
         if not hasattr(self, "ax_3d"):
@@ -824,6 +1040,10 @@ class TransformerApp(tk.Tk):
 
         self._last_3d_design = dict(design)
         self._model_artists = []
+        self._model_faces = []
+        self._model_facecolors = []
+        self._model_edgecolors = []
+        self._model_linewidths = []
         focus = getattr(self, "_model_focus", "Full Model")
         ax = self.ax_3d
         ax.clear()
@@ -831,8 +1051,7 @@ class TransformerApp(tk.Tk):
         ax.set_facecolor(self.theme["BG"])
         ax.set_axis_off()
         ax.view_init(elev=24, azim=-44)
-        ax.set_proj_type("persp")
-        ax.set_box_aspect((2.15, 1.05, 1.28))
+        ax.set_proj_type("ortho")
 
         kva = max(design["kva"], 1.0)
         hv_voltage = max(abs(design["hv_voltage"]), 1.0)
@@ -844,7 +1063,6 @@ class TransformerApp(tk.Tk):
         limb_centre = max(design["limb_centre"], core_diameter * 1.25)
         lv_turns = max(design["lv_turns"], 1.0)
         hv_turns = max(design["hv_turns"], lv_turns)
-        load_strength = self._clamp((design["lv_current_density"] + design["hv_current_density"]) / 9.0, 0.05, 1.0)
 
         core_width = self._clamp(core_diameter / 175.0, 0.42, 0.82)
         core_depth = core_width * 0.74
@@ -857,10 +1075,10 @@ class TransformerApp(tk.Tk):
         bottom_z = -top_z
 
         border = self.theme["BORDER"]
-        text = self.theme["TEXT"]
         steel = "#64748b"
         steel_edge = "#cbd5e1" if self.theme["name"] == "dark" else "#334155"
         tank = "#1e3a8a" if self.theme["name"] == "dark" else "#93c5fd"
+        tank_edge = "#334155"
         lv_color = "#f59e0b"
         hv_color = "#dc2626"
 
@@ -869,8 +1087,8 @@ class TransformerApp(tk.Tk):
         tank_height = window + core_width * 2.45
 
         if self._show_model_part("Tank"):
-            self._box3d(ax, (0, 0.06, 0), (tank_width, tank_depth, tank_height), tank, border,
-                        alpha=0.13 if focus == "Full Model" else 0.35, linewidth=0.5, part="Tank")
+            self._box3d(ax, (0, 0.06, 0), (tank_width, tank_depth, tank_height), tank, tank_edge,
+                        alpha=0.14 if focus == "Full Model" else 0.32, linewidth=0.5, part="Tank")
             self._box3d(ax, (0, 0.0, bottom_z - 0.18), (tank_width + 0.18, tank_depth + 0.12, 0.16),
                         "#334155", "#1e293b", alpha=0.95, linewidth=0.45, part="Tank")
 
@@ -882,16 +1100,6 @@ class TransformerApp(tk.Tk):
                         alpha=0.96, part="Core")
             self._box3d(ax, (0, 0, bottom_z), (total_width, core_depth, core_width), steel, steel_edge,
                         alpha=0.96, part="Core")
-            for lamination in range(8):
-                y = -core_depth / 2.0 + lamination * core_depth / 7.0
-                line, = ax.plot([phase_positions[0] - core_width, phase_positions[-1] + core_width], [y, y],
-                                [top_z + core_width / 2.0 + 0.003, top_z + core_width / 2.0 + 0.003],
-                                color=border, linewidth=0.55, alpha=0.52)
-                self._tag_model_artist(line, "Core")
-                line, = ax.plot([phase_positions[0] - core_width, phase_positions[-1] + core_width], [y, y],
-                                [bottom_z - core_width / 2.0 - 0.003, bottom_z - core_width / 2.0 - 0.003],
-                                color=border, linewidth=0.55, alpha=0.52)
-                self._tag_model_artist(line, "Core")
 
         lv_outer_ratio = self._clamp(design["lv_outer"] / core_diameter, 1.04, 1.55)
         hv_outer_ratio = self._clamp(design["hv_outer"] / core_diameter, lv_outer_ratio + 0.12, 2.2)
@@ -900,8 +1108,8 @@ class TransformerApp(tk.Tk):
         lv_radius_y = lv_radius_x * 0.62
         hv_radius_y = hv_radius_x * 0.62
         coil_height = window * 0.82
-        lv_visual_turns = int(self._clamp(8 + math.log10(lv_turns + 1) * 6.5, 10, 26))
-        hv_visual_turns = int(self._clamp(10 + math.log10(hv_turns + 1) * 6.2, 14, 36))
+        lv_visual_turns = int(self._clamp(7 + math.log10(lv_turns + 1) * 3.2, 9, 15))
+        hv_visual_turns = int(self._clamp(8 + math.log10(hv_turns + 1) * 3.4, 10, 18))
 
         for x in phase_positions:
             if self._show_model_part("LV Winding"):
@@ -910,49 +1118,36 @@ class TransformerApp(tk.Tk):
             if self._show_model_part("HV Winding"):
                 self._winding3d(ax, (x, -0.02, 0), hv_radius_x, hv_radius_y, coil_height * 0.96,
                                 hv_visual_turns, hv_color, "#fecaca", "HV Winding")
-            if focus == "Full Model":
-                ax.text(x, -hv_radius_y - 0.38, bottom_z - 0.05, "LV/HV coils", color=text, fontsize=7, ha="center")
-
-        if self._show_model_part("Flux Path"):
-            self._draw_flux3d(ax, phase_positions, -tank_depth * 0.55, top_z, bottom_z,
-                              self._clamp(flux_density / 2.1, 0.1, 1.0))
-
-        fin_count = int(self._clamp(7 + kva / 75.0, 7, 18))
-        fin_height = tank_height * self._clamp(0.55 + load_strength * 0.30, 0.55, 0.90)
-        if self._show_model_part("Radiators"):
-            for index in range(fin_count):
-                x = -tank_width / 2.0 + 0.22 + index * (tank_width - 0.44) / max(fin_count - 1, 1)
-                self._box3d(ax, (x, tank_depth / 2.0 + 0.16, 0), (0.045, 0.18, fin_height),
-                            "#475569", "#334155", alpha=0.84, linewidth=0.35, part="Radiators")
 
         voltage_level = self._clamp(math.log10(hv_voltage + 1) / 5.0, 0.22, 1.0)
         bushing_height = 0.30 + voltage_level * 0.48
-        bushing_z = tank_height / 2.0 + bushing_height / 2.0
+        bushing_z = tank_height / 2.0
         bushing_positions = phase_positions if phase_count == 3 else [-0.42, 0.42]
         if self._show_model_part("Bushings"):
-            for x in bushing_positions:
-                self._cylinder3d(ax, (x, -0.28, bushing_z), 0.055, 0.045, bushing_height,
-                                 "#f8fafc", alpha=0.96, part="Bushings")
-                self._cylinder3d(ax, (x, -0.28, bushing_z + bushing_height / 2.0 + 0.045), 0.075, 0.06, 0.09,
-                                 hv_color, alpha=0.95, part="Bushings")
-                self._cylinder3d(ax, (x, 0.30, bushing_z * 0.96), 0.050, 0.042, bushing_height * 0.78,
-                                 "#f8fafc", alpha=0.96, part="Bushings")
-                self._cylinder3d(ax, (x, 0.30, bushing_z * 0.96 + bushing_height * 0.39 + 0.04), 0.068, 0.055, 0.08,
-                                 "#2563eb", alpha=0.95, part="Bushings")
+            for row_y, terminal_color in ((-0.28, hv_color), (0.30, "#2563a6")):
+                for x in bushing_positions:
+                    base_z = bushing_z + 0.06
+                    self._cylinder3d(ax, (x, row_y, base_z), 0.105, 0.085, 0.08,
+                                     "#4b555d", alpha=1.0, part="Bushings")
+                    body_height = bushing_height * (0.94 if row_y < 0 else 0.76)
+                    self._cylinder3d(ax, (x, row_y, base_z + body_height / 2.0),
+                                     0.047, 0.044, body_height, "#eee9d8", alpha=1.0, part="Bushings")
+                    for rib in range(4):
+                        rib_z = base_z + 0.10 + rib * (body_height - 0.16) / 3.0
+                        rib_radius = 0.074 if rib % 2 == 0 else 0.067
+                        self._cylinder3d(ax, (x, row_y, rib_z), rib_radius, rib_radius * 0.92,
+                                         0.035, "#faf7eb", alpha=1.0, part="Bushings")
+                    self._cylinder3d(ax, (x, row_y, base_z + body_height + 0.035),
+                                     0.052, 0.048, 0.07, terminal_color, alpha=1.0, part="Bushings")
 
         ratio = hv_voltage / lv_voltage
-        title = "Realistic 3D Transformer Structure" if focus == "Full Model" else f"{focus} Detail View"
-        ax.text2D(0.02, 0.94, title, transform=ax.transAxes,
-                  color=text, fontsize=12, weight="bold")
-        ax.text2D(0.02, 0.88,
-                  f"{kva:.1f} kVA | {hv_voltage:,.0f}/{lv_voltage:,.0f} V | ratio {ratio:.2f}:1 | {frequency:.1f} Hz",
-                  transform=ax.transAxes, color=self.theme["MUTED"], fontsize=9)
-        if focus in ("Full Model", "Core"):
-            ax.text(phase_positions[-1] + core_width * 0.95, -tank_depth * 0.55, bottom_z - 0.20,
-                    f"Core: {core_diameter:.0f} mm\nWindow: {window_height:.0f} mm", color=text, fontsize=8)
-        if focus in ("Full Model", "LV Winding", "HV Winding"):
-            ax.text(phase_positions[0] - core_width * 1.25, -tank_depth * 0.55, top_z + 0.30,
-                    f"HV turns: {int(round(hv_turns))}\nLV turns: {int(round(lv_turns))}", color=text, fontsize=8)
+        title = "Full Transformer Model" if focus == "Full Model" else f"{focus} Detail View"
+        if hasattr(self, "label_3d_title"):
+            self.label_3d_title.configure(text=title)
+            self.label_3d_specs.configure(
+                text=f"{kva:.1f} kVA  |  {hv_voltage:,.0f}/{lv_voltage:,.0f} V  |  "
+                     f"ratio {ratio:.2f}:1  |  {frequency:.1f} Hz  |  "
+                     f"Core Ø {core_diameter:.0f} mm  |  Window {window_height:.0f} mm")
 
         limit_x = tank_width / 2.0 + 0.45
         limit_y = tank_depth / 2.0 + 0.65
@@ -961,21 +1156,32 @@ class TransformerApp(tk.Tk):
         xmax = phase_positions[-1] + max(hv_radius_x, core_width) + 0.30
         bounds_by_part = {
             "Full Model": (-limit_x, limit_x, -limit_y, limit_y, -limit_z, limit_z),
-            "Tank": (-tank_width / 2.0 - 0.10, tank_width / 2.0 + 0.10, -tank_depth / 2.0 - 0.12, tank_depth / 2.0 + 0.12, -tank_height / 2.0 - 0.18, tank_height / 2.0 + 0.18),
+            "Tank": (-limit_x, limit_x, -limit_y, limit_y,
+                     -tank_height / 2.0 - 0.18, tank_height / 2.0 + 0.18),
             "Core": (phase_positions[0] - core_width * 1.15, phase_positions[-1] + core_width * 1.15, -core_depth * 0.95, core_depth * 0.95, bottom_z - core_width * 0.85, top_z + core_width * 0.85),
             "LV Winding": (xmin, xmax, -lv_radius_y - 0.25, lv_radius_y + 0.25, -coil_height * 0.58, coil_height * 0.58),
             "HV Winding": (xmin, xmax, -hv_radius_y - 0.25, hv_radius_y + 0.25, -coil_height * 0.58, coil_height * 0.58),
-            "Flux Path": (phase_positions[0] - 0.55, phase_positions[-1] + 0.55, -tank_depth * 0.70, -tank_depth * 0.34, bottom_z + 0.05, top_z + 0.05),
-            "Radiators": (-tank_width / 2.0 - 0.12, tank_width / 2.0 + 0.12, tank_depth / 2.0 - 0.05, tank_depth / 2.0 + 0.42, -fin_height / 2.0 - 0.14, fin_height / 2.0 + 0.14),
+            "LV + HV Coils": (xmin, xmax, -hv_radius_y - 0.25, hv_radius_y + 0.25, -coil_height * 0.58, coil_height * 0.58),
             "Bushings": (phase_positions[0] - 0.45, phase_positions[-1] + 0.45, -0.48, 0.48, tank_height / 2.0 - 0.10, tank_height / 2.0 + bushing_height + 0.24),
         }
         self._model_bounds_with_zoom(ax, bounds_by_part.get(focus, bounds_by_part["Full Model"]))
 
+        # One collection lets Matplotlib sort every solid face against every other
+        # face on each camera update. Separate cuboid collections can pop in front
+        # of one another while the user rotates the model.
+        scene = Poly3DCollection(
+            self._model_faces,
+            facecolors=self._model_facecolors,
+            edgecolors=self._model_edgecolors,
+            linewidths=self._model_linewidths,
+            zsort="average",
+        )
+        ax.add_collection3d(scene)
+
         if "label_3d_info" in self.__dict__:
-            hint = "Click any visible part to isolate it. Use dropdown or Show All to restore. Mouse wheel and buttons zoom."
-            if focus != "Full Model":
-                hint = f"Showing only {focus}. Change values to see this part resize/update, or click Show All."
-            self.label_3d_info.configure(bg=self.theme["BG"], fg=self.theme["MUTED"], text=hint)
+            self.label_3d_info.configure(
+                bg=self.theme["BG"], fg=self.theme["MUTED"],
+                text="Drag the model to rotate. Scroll over the model to zoom.")
         self.canvas_3d.draw_idle()
 
     def _get_float(self, key, fallback):
@@ -1324,6 +1530,53 @@ class TransformerApp(tk.Tk):
 
         # 11. Plot Parametric Analysis
         self._plot_parametric_charts()
+
+        # 11a. Live formula-based design, losses, performance and labeled drawings.
+        self.design_view.update_design({
+            "kva": kva, "num_phases": num_phases,
+            "hv_voltage": hv_voltage, "lv_voltage": lv_voltage,
+            "hv_ph": hv_ph, "lv_ph": lv_ph, "hv_connection": hv_conn, "lv_connection": lv_conn,
+            "frequency": frequency, "Et": Et, "actual_flux": Bm_actual,
+            "core_diameter": d, "window_height": window_height_rounded,
+            "limb_centre": limb_centre, "widths": list(widths_list), "stacks": list(K_list),
+            "gross_area": gross_core_area, "net_area": net_core_area,
+            "stack_factor": stack_factor, "round_factor": round_factor,
+            "core_weight": core_weight,
+            "lv_turns": lv_turns, "hv_turns": N1_total_round, "hv_normal_turns": N1_calc_round,
+            "lv_id": d_lv_in, "lv_od": d_lv_out, "hv_id": d_hv_in, "hv_od": d_hv_out,
+            "lv_build": lv_build_rounded, "hv_build": hv_build_rounded,
+            "lv_mean_d": (d_lv_in + d_lv_out) / 2.0,
+            "hv_mean_d": (d_hv_in + d_hv_out) / 2.0,
+            "lv_area": lv_total_area, "hv_area": hv_bare_area,
+            "lv_phase_current": I_ph_lv, "hv_phase_current": I_ph_hv,
+            "lv_line_current": I_line_lv, "hv_line_current": I_line_hv,
+            "lv_cd": lv_cd_actual, "hv_cd": hv_cd_actual,
+            "lv_axial": lv_packed_len, "hv_axial": hv_axial_len_rounded,
+            "hv_coil_length": hv_coil_len_rounded, "hv_coils": hv_coils,
+            "gap_core_lv": gap_core_lv, "gap_lv_hv": gap_lv_hv,
+            "gap_yoke_hv": gap_yoke_hv, "gap_hv_coils": gap_hv_coils,
+            "gap_hv_tap": gap_hv_tap, "gap_phases": gap_phases,
+            "resistivity": self._get_float("resistivity", 0.0345),
+            "core_loss_16": self._get_float("core_loss_16", 1.0),
+            "core_loss_b1": self._get_float("core_loss_b1", 1.6),
+            "core_loss_18": self._get_float("core_loss_18", 1.9),
+            "core_loss_b2": self._get_float("core_loss_b2", 1.8),
+            "mag_va_16": self._get_float("mag_va_16", 1.6),
+            "mag_va_b1": self._get_float("mag_va_b1", 1.6),
+            "mag_va_18": self._get_float("mag_va_18", 7.0),
+            "mag_va_b2": self._get_float("mag_va_b2", 1.8),
+            "core_loss_extra_pct": self._get_float("core_loss_extra_pct", 25.0),
+            "handling_extra_pct": self._get_float("handling_extra_pct", 200.0),
+            "stray_w_per_kva": self._get_float("stray_w_per_kva", 1.0),
+            "tank_end_clearance": self._get_float("tank_end_clearance", 25.0),
+            "tank_side_clearance": self._get_float("tank_side_clearance", 40.0),
+            "tank_bottom_clearance": self._get_float("tank_bottom_clearance", 40.0),
+            "bottom_yoke_insulation": self._get_float("bottom_yoke_insulation", 5.0),
+            "switch_base_gap": self._get_float("switch_base_gap", 20.0),
+            "switch_height": self._get_float("switch_height", 90.0),
+            "tank_cover_clearance": self._get_float("tank_cover_clearance", 40.0),
+            "tank_dissipation": self._get_float("tank_dissipation", 500.0),
+        })
 
         # 12. Draw realistic 3D transformer model
         self._draw_transformer_3d({

@@ -1,2 +1,6 @@
 numpy
 matplotlib
+pypdf
+python-docx
+openpyxl
+llama-cpp-python

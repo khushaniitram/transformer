@@ -53,3 +53,14 @@ Thumbs.db
 # Local pyc files produced by pyinstaller build
 /build/
 /dist/
+
+# Local secrets and generated model/data files
+groq_key.txt
+.env
+.env.*
+!.env.example
+model/
+__pycache__/
+tmp/
+690225719-Design-of-Transfomer-Indrajit-Dasgupta.pdf
+results.pdf
