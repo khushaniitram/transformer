@@ -1,6 +1,6 @@
 # Transformer Design Studio
 
-This workspace contains the original Windows desktop calculator and a static web version in `web/`. The web version runs its calculations in the browser and can be deployed as a static Vercel project.
+This workspace contains the original Windows desktop calculator and a static web version in `web/`. The web version runs its calculations in the browser and follows the desktop layout: blue title bar, scrollable inputs on the left, and calculation tabs on the right. It can be deployed as a static Vercel project.
 
 ## Run the website locally
 

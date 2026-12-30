@@ -1,11 +1,11 @@
 const form = document.querySelector('.input-groups');
 const inputPanel = document.getElementById('input-panel');
 const number = (name, fallback) => {
-  const el = form.elements.namedItem(name);
+  const el = form.querySelector(`[name="${name}"]`);
   const v = el ? Number(el.value) : fallback;
   return Number.isFinite(v) ? v : fallback;
 };
-const value = (name) => form.elements.namedItem(name)?.value;
+const value = (name) => form.querySelector(`[name="${name}"]`)?.value;
 const fmt = (n, digits=1) => Number(n).toLocaleString('en-US', {maximumFractionDigits:digits, minimumFractionDigits:digits});
 const integer = (n) => Math.round(n).toLocaleString('en-US');
 const clampPositive = (n, floor=1e-9) => Math.max(n, floor);
@@ -66,6 +66,23 @@ function renderResults(d){
   const resultRows=[['HV phase voltage',`${fmt(d.hvPh,2)} V`],['LV phase voltage',`${fmt(d.lvPh,2)} V`],['Voltage per turn',`${fmt(d.et,4)} V/turn`],['Core diameter / window',`${fmt(d.coreD,0)} / ${fmt(d.windowH,0)} mm`],['Calculated flux density',`${fmt(d.actualB,3)} T`],['Core mass estimate',`${fmt(d.coreMass,2)} kg`],['LV / HV phase current',`${fmt(d.lvI,2)} / ${fmt(d.hvI,2)} A`],['LV / HV phase turns',`${integer(d.n2)} / ${integer(d.hvTurns)} turns`],['LV winding resistance',`${fmt(d.rLV,5)} Ω/phase`],['HV winding resistance',`${fmt(d.rHV,4)} Ω/phase`],['LV / HV winding loss',`${fmt(d.pLV,1)} / ${fmt(d.pHV,1)} W`],['No-load current',`${fmt(d.i0,2)} A · ${fmt(d.i0/d.lvLine*100,2)}%`],['No-load current @ 112.5% V',`${fmt(d.i0112,2)} A · ${fmt(d.i0112/d.lvLine*100,2)}%`],['Resistance / reactance',`${fmt(d.rPct,3)} / ${fmt(d.reactance,3)}%`],['Tank inside dimensions',`${fmt(d.tankL,0)} × ${fmt(d.tankW,0)} × ${fmt(d.tankH,0)} mm`],['Radiator area estimate',`${fmt(d.radArea,3)} m²`]];
   document.getElementById('result-grid').innerHTML=resultRows.map(([k,v])=>`<div class="result-item"><span>${k}</span><b>${v}</b></div>`).join('');
   document.getElementById('step-rows').innerHTML=d.widths.map((w,i)=>`<tr><td>${String(i+1).padStart(2,'0')}</td><td>${fmt(w,0)} mm</td><td>${fmt(d.stacks[i],2)} mm</td><td>${fmt(w*d.stacks[i],1)} mm²</td></tr>`).join('');
+  const coilRows=[
+    ['Core Diameter',`${fmt(d.coreD/2,1)} × 2`,fmt(d.coreD/2,1),'—',fmt(d.coreD,1)],
+    ['Radial Gap (Core to LV)',`+ ${fmt(d.lvID/2-d.coreD/2,1)}`,fmt(d.lvID/2,1),`+ ${fmt((d.lvID-d.coreD)/2,1)} × 2`,fmt(d.lvID,1)],
+    ['LV Coil Inside Diameter',`${fmt(d.lvID/2,1)} × 2`,fmt(d.lvID/2,1),'—',fmt(d.lvID,1)],
+    ['Radial Build of LV Coil',`+ ${fmt(d.lvBuild,1)}`,fmt(d.lvOD/2,1),`+ ${fmt(d.lvBuild,1)} × 2`,fmt(d.lvOD,1)],
+    ['LV Coil Outside Diameter',`${fmt(d.lvOD/2,1)} × 2`,fmt(d.lvOD/2,1),'—',fmt(d.lvOD,1)],
+    ['Radial Gap (LV to HV)',`+ ${fmt(d.hvID/2-d.lvOD/2,1)}`,fmt(d.hvID/2,1),`+ ${fmt((d.hvID-d.lvOD)/2,1)} × 2`,fmt(d.hvID,1)],
+    ['HV Coil Inside Diameter',`${fmt(d.hvID/2,1)} × 2`,fmt(d.hvID/2,1),'—',fmt(d.hvID,1)],
+    ['Radial Build of HV Coil',`+ ${fmt(d.hvBuild,1)}`,fmt(d.hvOD/2,1),`+ ${fmt(d.hvBuild,1)} × 2`,fmt(d.hvOD,1)],
+    ['HV Coil Outside Diameter',`${fmt(d.hvOD/2,1)} × 2`,fmt(d.hvOD/2,1),'—',fmt(d.hvOD,1)],
+    ['Gap between HV limbs','—','—',`+ ${fmt(number('phaseGap',13),1)}`,fmt(d.limbCentre,1)],
+    ['Core Limb Centre','—','—','—',fmt(d.limbCentre,1)],
+    ['HV Winding Length (Coils + gaps)','—','—','—',fmt(d.hvAxial,1)],
+    ['Core Window Height (Hw)','—','—','—',fmt(d.windowH,1)]
+  ];
+  document.getElementById('coil-rows').innerHTML=coilRows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('');
+  set('design-core-loss',`${fmt(d.pCore,1)} W`);set('design-load-loss',`${fmt(d.pLoad,1)} W`);set('design-impedance',`${fmt(d.impedance,3)}%`);set('design-max-eff',`${fmt(d.maxEff,2)}% at ${fmt(d.maxLoad*100,1)}% load`);
   drawChart(d);drawCore(d);drawWinding(d);
 }
 function drawChart(d){
@@ -82,7 +99,7 @@ function drawCore(d){
   s+=`<line x1="${centers[0]}" y1="230" x2="${centers[centers.length-1]}" y2="230" stroke="#637369" marker-start="url(#arr)" marker-end="url(#arr)"/><text x="240" y="248" text-anchor="middle" font-size="10" fill="#637369">Limb centres · ${fmt(d.limbCentre,0)} mm</text><text x="240" y="24" text-anchor="middle" font-size="9" fill="#758078">Core limbs with LV inner and HV outer windings</text>`;svg.innerHTML=s;
 }
 function drawWinding(d){
-  const svg=document.getElementById('winding-svg'), cx=240,cy=135;const scale=Math.min(94/(d.hvOD/2),1);const radii=[[d.coreD/2,'#687b6e','Core'],[d.lvID/2,'#4d83af','LV inside'],[d.lvOD/2,'#4d83af','LV outside'],[d.hvID/2,'#ce8053','HV inside'],[d.hvOD/2,'#ce8053','HV outside']];let s='';for(const [r,c,label] of radii){s+=`<circle cx="${cx}" cy="${cy}" r="${Math.max(1,r*scale)}" fill="none" stroke="${c}" stroke-width="${label.includes('outside')?'2.5':'1.2'}" ${label.includes('inside')?'stroke-dasharray="4 3"':''}/>`;}s+=`<text x="${cx}" y="252" text-anchor="middle" font-size="9" fill="#758078">Core → LV coil → HV coil · all dimensions in mm</text>`;let y=30;for(const [label,v] of [['Core diameter',d.coreD],['LV ID / OD',`${fmt(d.lvID,0)} / ${fmt(d.lvOD,0)}`],['HV ID / OD',`${fmt(d.hvID,0)} / ${fmt(d.hvOD,0)}`]]){s+=`<text x="372" y="${y}" font-size="8" fill="#758078">${label}</text><text x="372" y="${y+13}" font-size="10" font-weight="600" fill="#26382c">${typeof v==='number'?fmt(v,0):v} mm</text>`;y+=48;}s+=`<line x1="${cx-100}" y1="${cy}" x2="${cx+100}" y2="${cy}" stroke="#8a978d" stroke-width=".8" marker-start="url(#arr)" marker-end="url(#arr)"/>`;svg.innerHTML=s;
+  const svg=document.getElementById('winding-svg'), cx=240,cy=135;const scale=Math.min(94/(d.hvOD/2),1);const radii=[[d.coreD/2,'#687b6e','Core'],[d.lvID/2,'#4d83af','LV inside'],[d.lvOD/2,'#4d83af','LV outside'],[d.hvID/2,'#ce8053','HV inside'],[d.hvOD/2,'#ce8053','HV outside']];let s='<defs><marker id="wind-arr" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" fill="none" stroke="#637369"/></marker></defs>';for(const [r,c,label] of radii){s+=`<circle cx="${cx}" cy="${cy}" r="${Math.max(1,r*scale)}" fill="none" stroke="${c}" stroke-width="${label.includes('outside')?'2.5':'1.2'}" ${label.includes('inside')?'stroke-dasharray="4 3"':''}/>`;}s+=`<text x="${cx}" y="252" text-anchor="middle" font-size="9" fill="#758078">Core → LV coil → HV coil · all dimensions in mm</text>`;let y=30;for(const [label,v] of [['Core diameter',d.coreD],['LV ID / OD',`${fmt(d.lvID,0)} / ${fmt(d.lvOD,0)}`],['HV ID / OD',`${fmt(d.hvID,0)} / ${fmt(d.hvOD,0)}`]]){s+=`<text x="372" y="${y}" font-size="8" fill="#758078">${label}</text><text x="372" y="${y+13}" font-size="10" font-weight="600" fill="#26382c">${typeof v==='number'?fmt(v,0):v} mm</text>`;y+=48;}s+=`<line x1="${cx-100}" y1="${cy}" x2="${cx+100}" y2="${cy}" stroke="#8a978d" stroke-width=".8" marker-start="url(#wind-arr)" marker-end="url(#wind-arr)"/>`;svg.innerHTML=s;
 }
 
 function recalculate(){
@@ -93,4 +110,17 @@ document.getElementById('apply-btn').addEventListener('click',recalculate);
 document.getElementById('reset-btn').addEventListener('click',()=>{localStorage.removeItem('transformer-design-inputs');location.reload();});
 document.getElementById('export-btn').addEventListener('click',()=>window.print());
 document.getElementById('collapse-inputs').addEventListener('click',()=>inputPanel.classList.toggle('collapsed'));
+document.querySelectorAll('.app-tab').forEach(tab=>tab.addEventListener('click',()=>{
+  document.querySelectorAll('.app-tab').forEach(other=>other.classList.toggle('active',other===tab));
+  document.querySelectorAll('.tab-view').forEach(view=>view.classList.toggle('active',view.dataset.tabView===tab.dataset.tab));
+}));
+document.getElementById('theme-btn').addEventListener('click',e=>{
+  document.body.classList.toggle('dark-theme');
+  e.currentTarget.textContent=document.body.classList.contains('dark-theme')?'☀️ Light Mode':'🌙 Dark Mode';
+});
+const modelSvg=document.getElementById('model-svg'), modelGroup=modelSvg.querySelector('.model-group');
+let dragging=false,lastX=0,lastY=0,rotX=0,rotY=0;
+modelSvg.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;modelSvg.setPointerCapture(e.pointerId);});
+modelSvg.addEventListener('pointermove',e=>{if(!dragging)return;rotY+=(e.clientX-lastX)*.45;rotX-=(e.clientY-lastY)*.35;lastX=e.clientX;lastY=e.clientY;modelGroup.style.transform=`perspective(900px) rotateX(${rotX}deg) rotateY(${rotY}deg)`;});
+modelSvg.addEventListener('pointerup',()=>dragging=false);modelSvg.addEventListener('pointercancel',()=>dragging=false);
 recalculate();
